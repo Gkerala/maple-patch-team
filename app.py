@@ -37,7 +37,7 @@ def saved_runs() -> dict[str, dict]:
 
 @st.cache_resource
 def shared() -> dict:
-    # ponytail: 앱이 다시 켜지면 0부터 센다. 최종 방어선은 OpenAI 프로젝트의 지출 한도다
+    # ponytail: 앱이 다시 켜지면 0부터 센다. 최종 방어선은 Claude Console의 지출 한도다
     return {"day": None, "count": 0, "answers": {}, "code": None, "lock": threading.Lock()}
 
 
@@ -153,12 +153,12 @@ with st.form("ask"):
     asked = st.form_submit_button("물어보기", type="primary")
 picked = st.selectbox("저장된 예시 보기 (모델을 부르지 않음)", list(examples), index=None, placeholder="예시 고르기")
 st.caption(f"담당들이 읽어야 하는 새 질문은 접속마다 {PER_VISIT}번, 모두 합쳐 하루 {PER_DAY}번까지 받습니다. "
-           "질문은 OpenAI로 전송되니 개인 정보는 넣지 마세요.")
+           "질문은 Anthropic(Claude)으로 전송되니 개인 정보는 넣지 마세요.")
 
 if asked and question.strip():
     question = question.strip()
     names = patches.resolve_jobs(question)
-    if not os.environ.get("OPENAI_API_KEY") and not tally.answer(question, names):
+    if not os.environ.get("ANTHROPIC_API_KEY") and not tally.answer(question, names):
         st.error("API 키가 없어 이 질문은 처리할 수 없습니다. 저장된 예시와 스킬·전체 비교 질문은 볼 수 있습니다.")
         st.stop()
     with st.spinner(f"{', '.join(names) or '직업'} 관련 공지를 나눠 읽는 중입니다. 30초~2분쯤 걸립니다."):

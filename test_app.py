@@ -22,7 +22,7 @@ def test_limits_stop_model_calls(monkeypatch):
 
     import graph
     st.cache_resource.clear()
-    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
     calls = []
 
     def fake(question):

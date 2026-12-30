@@ -9,7 +9,8 @@ from typing import Annotated, Literal, TypedDict
 from dotenv import load_dotenv
 from langchain.agents import create_agent
 from langchain.agents.middleware import ToolCallLimitMiddleware
-from langchain.agents.structured_output import ToolStrategy
+from langchain.agents.structured_output import ProviderStrategy, ToolStrategy
+from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
@@ -21,8 +22,9 @@ import patches
 import tally
 
 load_dotenv()
-LEAD_MODEL = "gpt-5.6-terra"    # 기획, 종합: 판단이 필요하다
-WORKER_MODEL = os.getenv("WORKER_MODEL", "gpt-5.6-luna")   # 공지 읽기: 여러 명이 동시에 돈다. 비교할 때는 terra로 맞춘다
+# REPORT.md의 비교는 gpt-5.6으로 쟀다. 재현할 때는 두 환경변수를 gpt-5.6-terra로 맞춘다
+LEAD_MODEL = os.getenv("LEAD_MODEL", "claude-opus-5-6")        # 기획, 종합: 판단이 필요하다
+WORKER_MODEL = os.getenv("WORKER_MODEL", "claude-haiku-5-5")   # 공지 읽기: 여러 명이 동시에 돈다
 READ_BUDGET = 8        # 담당 한 명의 읽기 도구 호출 상한
 MAX_ROUNDS = 2         # 다시 맡기기는 한 번까지
 MIN_COVERAGE = 0.9     # 직업 관련 줄을 이보다 적게 다루면 다시 맡긴다
@@ -100,7 +102,9 @@ WRITE_PROMPT = """너는 메이플스토리 패치 분석 팀의 코디네이터
 - 게임 용어를 아는 유저에게 말하듯 쉽고 짧게 쓴다."""
 
 
-def make_model(name: str) -> ChatOpenAI:
+def make_model(name: str) -> ChatAnthropic | ChatOpenAI:
+    if name.startswith("claude"):
+        return ChatAnthropic(model=name, max_tokens=16000, timeout=120, max_retries=2)
     return ChatOpenAI(model=name, use_responses_api=True, timeout=120, max_retries=2)
 
 
@@ -117,9 +121,11 @@ def make_reader(allowed: list[str]):
 
 def run_agent(model: str, system: str, prompt: str, allowed: list[str], schema, budget: int) -> dict:
     """읽기 도구를 쓰는 에이전트를 한 번 돌리고, 결과와 호출 수·토큰·시간을 함께 돌려준다."""
+    # Claude Opus 5.6은 도구 강제 호출을 거부하므로 모델의 스키마 출력을 쓴다
+    strategy = ProviderStrategy if model.startswith("claude") else ToolStrategy
     agent = create_agent(make_model(model), tools=[make_reader(allowed)], system_prompt=system,
                          middleware=[ToolCallLimitMiddleware(tool_name="read_patch", run_limit=budget)],
-                         response_format=ToolStrategy(schema))
+                         response_format=strategy(schema))
     began = time.time()
     messages, out, error = [], None, ""
     try:
@@ -137,7 +143,7 @@ def run_agent(model: str, system: str, prompt: str, allowed: list[str], schema, 
 
 def ask_lead(schema, system: str, prompt: str) -> tuple[BaseModel, dict]:
     began = time.time()
-    r = make_model(LEAD_MODEL).with_structured_output(schema, include_raw=True).invoke(
+    r = make_model(LEAD_MODEL).with_structured_output(schema, method="json_schema", include_raw=True).invoke(
         [{"role": "system", "content": system}, {"role": "user", "content": prompt}])
     if r["parsed"] is None:
         raise ValueError(f"코디네이터 응답을 읽지 못했습니다: {r['parsing_error']}")
