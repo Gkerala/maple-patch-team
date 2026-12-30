@@ -1,5 +1,6 @@
 from itertools import product
 
+import patches
 from patches import ALIASES, job_lines, load, numbers, read_patch, resolve_jobs, text_of
 
 
@@ -55,3 +56,17 @@ def test_numbers_keep_units_only():
     assert numbers("9월 17일 데미지 1,500%에서 1650%, 30초") == {"1500%", "1650%", "30초"}
     assert numbers("6번에서 4번") == numbers("6회에서 4회")
     assert len(load()) == 9
+
+
+def test_notice_labels_are_readable_and_distinct():
+    labels = [patches.label(n) for n in patches.load()]
+    assert patches.label("812") == "9/17 스킬 조정" and patches.label("811") == "8/20 1.2.418 업데이트"
+    assert len(set(labels)) == len(labels)
+
+
+def test_zero_skips_event_conditions_and_other_jobs_skills():
+    assert job_lines("817", "제로") == [] and resolve_jobs("포인트 제로 어떻게 됐어?") == []
+    text = "\n".join(text_of("819", k, k) for k in job_lines("819", "제로"))
+    assert "챕터 2를 완료" not in text and "제로도 체인지 스크롤로" in text
+    assert "챕터 2를 완료" not in read_patch("819", keyword="제로")
+    assert resolve_jobs("제로 12월에 상향됐어?") == ["제로"]

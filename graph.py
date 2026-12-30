@@ -83,6 +83,7 @@ READ_RULES = """- read_patch 도구로만 읽는다. 먼저 keyword에 직업 �
 - 공지에 적힌 것만 쓴다. 원문에 숫자가 없으면 '수치 미공개'라고 적고 짐작하지 않는다.
 - 스킬 하나에 finding 하나를 쓰고, start~end는 그 스킬의 줄만 가리킨다. 오류 수정과 캐시, 이벤트 항목도 빠뜨리지 않는다."""
 WORKER_PROMPT = f"""너는 메이플스토리 패치 분석 팀의 담당이다. 맡은 공지 하나에서 지정된 직업에 관한 변경을 빠짐없이 찾는다.
+지시는 특히 눈여겨볼 관점일 뿐이다. 관점과 맞지 않아도 그 직업에 관한 줄(직업 변경, 아이템, 이용 조건, 오류 수정 포함)은 모두 findings에 적는다.
 {READ_RULES}"""
 PLAN_PROMPT = """너는 메이플스토리 패치 분석 팀의 코디네이터다. 공지 하나에 담당 한 명을 붙인다.
 - 질문의 기간에 맞는 공지만 고른다. 기간을 말하지 않았으면 관련 줄이 있는 공지를 모두 고른다.
@@ -91,7 +92,8 @@ PLAN_PROMPT = """너는 메이플스토리 패치 분석 팀의 코디네이터�
 WRITE_PROMPT = """너는 메이플스토리 패치 분석 팀의 코디네이터다. 확인된 변경 목록만으로 질문에 답한다.
 - 문장마다 근거 번호를 [3]처럼 붙인다. 목록에 없는 사실과 수치는 쓰지 않는다. 수치는 그대로 옮긴다.
 - 같은 스킬이 여러 날짜에 나오면 이어서 설명한다. 직업이 둘 이상이면 직업별로 나눠 견준다.
-- 데미지 수치만으로 직업 전체의 강약을 단정하지 않는다. 확인하지 못한 공지가 있으면 headline에서 밝힌다.
+- "수치 변경 집계"를 받으면 headline 첫 문장에서 집계로 질문에 답하고, 집계와 반대로 말하지 않는다. 수치 없는 기능 추가와 조작 개선은 따로 나눠 말한다.
+- 데미지 수치만으로 직업 전체의 강약을 단정하지 않는다. "끝까지 확인하지 못한 공지"를 받았을 때만 headline에서 밝히고, 받지 않았으면 확인 여부를 말하지 않는다.
 - 게임 용어를 아는 유저에게 말하듯 쉽고 짧게 쓴다."""
 
 
@@ -237,7 +239,7 @@ def after_review(state: TeamState):
     return dispatch(state) if state["todo"] else "synthesize"
 
 
-def render(report: Report, findings: list[dict], unread: list[str]) -> str:
+def render(report: Report, findings: list[dict], unread: list[str], compared: str = "") -> str:
     """보고서를 만들고, 인용한 근거에 없는 수치에는 표시를 남긴다."""
     def checked(text: str) -> str:
         cited = [int(n) for n in re.findall(r"\[(\d+)\]", text)]
@@ -246,9 +248,13 @@ def render(report: Report, findings: list[dict], unread: list[str]) -> str:
             for i in cited if 1 <= i <= len(findings)), set())
         wrong = not cited or any(not 1 <= i <= len(findings) for i in cited) or patches.numbers(text) - known
         return text + (" ⚠️[확인 필요]" if wrong else "")
-    parts = [f"**{report.headline}**"]
+    # 결론에 [819]처럼 공지 번호를 근거 번호 모양으로 쓰면 괄호를 벗긴다
+    headline = re.sub(r"\[(\d+)\]", lambda m: m[0] if 1 <= int(m[1]) <= len(findings) else m[1], report.headline)
+    parts = [f"**{headline}**"]
+    if compared:
+        parts.append(f"> {compared}")
     if unread:
-        parts.append(f"> 끝까지 확인하지 못한 공지: {', '.join(unread)}")
+        parts.append(f"> 끝까지 확인하지 못한 공지: {', '.join(map(patches.label, unread))}")
     for title, items in (("시간순 흐름", report.timeline), ("좋아진 점", report.better),
                          ("나빠진 점", report.worse), ("오류 수정·기타", report.fixes)):
         if items:
@@ -261,23 +267,33 @@ def render(report: Report, findings: list[dict], unread: list[str]) -> str:
     return "\n\n".join(parts + ["## 근거\n" + "\n".join(sources)])
 
 
-def write_report(question: str, findings: list[dict], unread: list[str]) -> tuple[str, dict]:
+def write_report(question: str, findings: list[dict], unread: list[str], compared: str = "") -> tuple[str, dict]:
     docs = patches.load()
     listing = "\n".join(f"[{i}] {docs[f['notice_id']]['date']} | {f['job']} | {f['skill']} | {f['kind']} | {f['change']}"
                         for i, f in enumerate(findings, 1))
-    r, usage = ask_lead(Report, WRITE_PROMPT, f"질문: {question}\n끝까지 확인하지 못한 공지: {unread or '없음'}\n\n변경 목록\n{listing}")
-    return render(r, findings, unread), usage
+    notes = ([f"끝까지 확인하지 못한 공지: {', '.join(map(patches.label, unread))}"] if unread else []) + ([compared] if compared else [])
+    r, usage = ask_lead(Report, WRITE_PROMPT, "\n".join([f"질문: {question}", *notes, f"\n변경 목록\n{listing}"]))
+    return render(r, findings, unread, compared), usage
+
+
+def quote_source(f: dict) -> dict:
+    """다시 맡겨도 수치가 틀린 변경은 버리지 않고 공지 원문을 그대로 싣는다."""
+    return {**f, "change": patches.text_of(f["notice_id"], f["start"], f["end"]), "problem": ""}
 
 
 def synthesize(state: TeamState) -> dict:
-    good, _ = merge(state["results"])
+    good, bad = merge(state["results"])
+    right = {(f["notice_id"], f["job"], f["skill"]) for f in good}
+    good += [q for q in map(quote_source, bad)
+             if (q["notice_id"], q["job"], q["skill"]) not in right and not check_finding(q)]
     unique = {(f["notice_id"], f["job"], f["skill"], f["start"], f["end"]): f for f in good}
     findings = sorted(unique.values(), key=lambda f: (f["notice_id"], f["start"]))
     unread = [t["notice_id"] for t in state["plan"]
               if coverage(t["notice_id"], state["jobs"], findings)[0] < MIN_COVERAGE]
     if not findings:
         return {"findings": [], "report": "담당들이 확인한 변경이 없어 보고서를 쓰지 못했습니다."}
-    report, usage = write_report(state["question"], findings, unread)
+    compared = tally.compare_line([t["notice_id"] for t in state["plan"]], state["jobs"]) if len(state["jobs"]) > 1 else ""
+    report, usage = write_report(state["question"], findings, unread, compared)
     return {"findings": findings, "report": report, "usage": [{"who": "종합", **usage}]}
 
 

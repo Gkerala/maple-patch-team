@@ -56,3 +56,13 @@ def test_period_without_notice_says_which_notices_we_have(monkeypatch):
 
 def test_unknown_job_ends_without_calling_model():
     assert "직업이나 스킬을 찾지 못했습니다" in graph.run_team("오늘 날씨 어때?")["report"]
+
+
+def test_twice_wrong_number_is_replaced_by_notice_text(monkeypatch):
+    k = line_no("900%에서 990%")
+    bad = finding(change="90% 증가", start=k, end=k)
+    monkeypatch.setattr(graph, "ask_lead", lambda *a: (graph.Report(
+        headline="올랐다 [1], 공지 [819]는 미확인", timeline=[], better=["990% [1]"], worse=[], fixes=[], guess="g"), {"tokens": 1}))
+    out = graph.synthesize({"question": "q", "jobs": ["레테"], "plan": [], "results": [{"findings": [bad, finding(start=5, end=99999)]}]})
+    assert len(out["findings"]) == 1 and "900%에서 990%" in out["findings"][0]["change"]
+    assert "[1], 공지 819는" in out["report"] and "⚠️" not in out["report"]

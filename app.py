@@ -33,7 +33,7 @@ def saved_runs() -> dict[str, dict]:
 
 def bars(out: dict) -> pd.DataFrame:
     logs = [(x["who"], x) for x in out.get("usage", [])]
-    logs += [(f"{r['notice_id']} 담당" + (" (다시)" if r["round"] > 1 else ""), r) for r in out.get("results", [])]
+    logs += [(patches.label(r["notice_id"]) + (" (다시)" if r["round"] > 1 else ""), r) for r in out.get("results", [])]
     return pd.DataFrame([{"누구": who, "시작": round(x["began"] - out["began"], 1),
                           "끝": round(x["began"] - out["began"] + x["seconds"], 1)} for who, x in logs])
 
@@ -46,8 +46,8 @@ def show_changes(out: dict) -> None:
     """첫 탭: 결론 → 날짜별 표 → 스킬 카드."""
     findings, blocks = out["findings"], out["report"].split("\n\n")
     st.html(view.page(view.lead(blocks[0].strip("*"))))
-    if blocks[1].startswith("> "):
-        st.warning(blocks[1][2:])
+    for note in (b[2:] for b in blocks[1:3] if b.startswith("> ")):
+        (st.warning if note.startswith("끝까지") else st.info)(note)
     st.subheader("언제 얼마나 바뀌었나")
     st.html(view.page(view.overview(findings, out["jobs"])))
     st.caption("날짜, 개수, 아이콘, 결론의 [번호]를 누르면 해당 카드로 이동합니다. 스킬 아이콘 출처: NEXON Open API. "
@@ -66,20 +66,25 @@ def show_changes(out: dict) -> None:
 
 def show_work(out: dict) -> None:
     """담당마다 맡은 일, 결과, 점검."""
+    st.markdown("""1. **기획**: 질문을 보고 읽을 업데이트 공지를 고르고, 공지마다 담당 에이전트를 한 명씩 붙입니다.
+2. **담당**: 여러 명이 동시에 일합니다. 각자 맡은 공지 한 건만 읽고 바뀐 내용을 찾습니다.
+3. **점검**: 빠진 줄이나 틀린 숫자가 없는지 코드가 확인하고, 문제가 있으면 그 담당에게 한 번 더 맡깁니다. (다시)
+4. **종합**: 담당들이 찾은 내용을 모아 답을 씁니다.""")
     a, b, c = st.columns(3)
     a.metric("걸린 시간", f"{out['seconds']}초")
     b.metric("토큰", f"{out['tokens'] / 1000:.1f}천")
     c.metric("담당", f"{len(out['plan'])}명")
     st.subheader("누가 언제 일했나")
+    st.caption("막대 하나가 에이전트 한 명입니다. 날짜가 붙은 이름은 그 공지를 맡은 담당이고, 막대가 겹치면 동시에 일한 것입니다.")
     st.vega_lite_chart(bars(out), {"mark": {"type": "bar", "cornerRadius": 3, "color": "#7170ff", "tooltip": True}, "encoding": {
-        "y": {"field": "누구", "type": "nominal", "sort": {"field": "시작"}, "title": None},
+        "y": {"field": "누구", "type": "nominal", "sort": {"field": "시작"}, "title": None, "axis": {"labelLimit": 320}},
         "x": {"field": "시작", "type": "quantitative", "title": "초"}, "x2": {"field": "끝"}}}, width="stretch")
     st.subheader("맡긴 일과 결과")
     st.caption(f"나눈 이유: {out['plan_reason']}")
     for r in sorted(out["results"], key=lambda r: (r["round"], r["notice_id"])):
-        date = patches.load()[r["notice_id"]]["date"]
         tag = "🔁 다시 맡긴 일 · " if r["round"] > 1 else ""
-        with st.expander(f"{tag}{date} 공지 {r['notice_id']} · {len(r['findings'])}건 찾음"):
+        with st.expander(f"{tag}{patches.label(r['notice_id'])} · {len(r['findings'])}건 찾음"):
+            st.caption(f"[공지 원문]({patches.load()[r['notice_id']]['url']}) (넥슨 홈페이지 {r['notice_id']}번 글)")
             st.markdown(f"**지시:** {r['brief']}")
             st.caption(f"읽기 {r['calls']}회 · 토큰 {r['tokens']:,} · {r['seconds']}초")
             if r["error"]:
@@ -87,7 +92,7 @@ def show_work(out: dict) -> None:
             st.dataframe([{"직업": f["job"], "스킬": f["skill"], "종류": f["kind"], "바뀐 내용": f["change"]} for f in r["findings"]],
                          hide_index=True, width="stretch")
     st.subheader("점검")
-    st.dataframe([{"바퀴": v["round"], "공지": v["notice_id"], "다룬 비율": f"{v['coverage']:.0%}",
+    st.dataframe([{"바퀴": v["round"], "공지": patches.label(v["notice_id"]), "다룬 비율": f"{v['coverage']:.0%}",
                    "문제": " / ".join(v["problems"]) or "없음", "다시 맡김": "예" if v["again"] else "아니오"}
                   for v in out["reviews"]], hide_index=True, width="stretch")
 
@@ -118,7 +123,7 @@ picked = st.selectbox("저장된 예시 보기 (모델을 부르지 않음)", li
 
 if asked and question.strip():
     names = patches.resolve_jobs(question)
-    with st.spinner(f"{', '.join(names) or '직업'} 관련 공지를 나눠 읽는 중입니다. 30초~1분쯤 걸립니다."):
+    with st.spinner(f"{', '.join(names) or '직업'} 관련 공지를 나눠 읽는 중입니다. 30초~2분쯤 걸립니다."):
         try:
             st.session_state["out"] = run_team(question)
         except Exception as exc:  # 화면에는 원인 종류만, 자세한 내용은 터미널에

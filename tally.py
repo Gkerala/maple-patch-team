@@ -132,6 +132,14 @@ def tally(notice_ids: list[str], jobs: list[str] | None = None) -> list[dict]:
             for job in sorted(names)]
 
 
+def compare_line(notice_ids: list[str], jobs: list[str]) -> str:
+    """직업을 견주는 답에 붙이는 집계 한 줄. 순위표와 같은 방법으로 센다."""
+    rows = {r["job"]: r for r in tally(notice_ids, jobs)}
+    counts = [f"{j} 상향 {rows[j]['상향']}·하향 {rows[j]['하향']}·조정 {rows[j]['조정']}·보류 {rows[j]['보류']}" if j in rows
+              else f"{j} 수치 변경 없음" for j in jobs]
+    return f"보스 딜 수치 변경 집계(공격 개수): {' / '.join(counts)}. 수치 없는 기능 추가와 조작 개선은 세지 않았습니다."
+
+
 def period(question: str) -> list[str]:
     """질문의 기간에 맞는 공지. 기간을 말하지 않으면 모두, '최신'이면 마지막 날짜의 공지."""
     docs = patches.load()
@@ -152,7 +160,9 @@ def find_skills(question: str, jobs: list[str]) -> list[dict]:
     """질문에 이름이 그대로 들어 있는 스킬 가운데 가장 긴 이름과 그 강화판(VI 등)."""
     asked = _key(question)
     named = [(b, _key(b["skill"])) for b in skills() if not jobs or b["job"] in jobs]
-    best = max((name for _, name in named if len(name) >= MIN_SKILL_CHARS and name in asked), key=len, default="")
+    # 공지에 '히든 블레이드 VI'만 있어도 '히든 블레이드'로 물으면 찾는다
+    names = {n for _, name in named for n in (name, re.sub(r"(vi|강화)$", "", name))}
+    best = max((n for n in names if len(n) >= MIN_SKILL_CHARS and n in asked), key=len, default="")
     return [b for b, name in named if best and name in (best, best + "vi", best + "강화")]
 
 

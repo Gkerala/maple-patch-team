@@ -62,3 +62,14 @@ def test_answers_without_calling_model(monkeypatch):
 def test_ranked_follows_the_question():
     net = [[r["상향"] - r["하향"] for r in tally.ranked(q)] for q in ("9월에 가장 많이 상향된 직업은?", "9월에 가장 많이 하향된 직업은?")]
     assert net[0] == sorted(net[0], reverse=True) and net[1] == sorted(net[1]) and net[0][0] != net[1][0]
+
+
+def test_base_skill_name_finds_vi_only_change():
+    report = tally.answer("듀블 히든 블레이드 얼마나 올랐어?", ["듀얼블레이드"])
+    assert "480%에서 695%" in report and "+44.8%" in report
+
+
+def test_compare_line_matches_ranking_table():
+    line = tally.compare_line(["812"], ["아란", "은월"])
+    assert "아란 상향 4·하향 3" in line and "은월 상향 2·하향 5" in line
+    assert "레테 수치 변경 없음" in tally.compare_line(["814"], ["레테"])

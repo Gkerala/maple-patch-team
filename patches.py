@@ -14,6 +14,8 @@ VOWELS = str.maketrans("ᅦᅤᅨ", "ᅢᅢᅢ")   # 한글을 풀어 쓴 가운
 # 모음을 합치면 다른 낱말과 겹치는 이름(블레이드, 블레싱, 재로그인, 랜덤)과 스킬 이름 앞부분과 같은 줄임말(섀도우, 스커드)
 NOT_AFTER = {"아크": "(?!메이지)", "블래": "(?!이|스|싱)", "섀도": "(?!우(?!어))", "스커": "(?!드)", "제로": "(?!그)",
              "렌": "(?![가-힣])|(?<![가-힣])렌(?=은|는|이|가|을|를|도|과|와|의|랑|하고)"}
+NOT_BEFORE = {"제로": "(?<!포인트 )(?<!그라운드 )"}    # 보우마스터와 메카닉 등의 스킬 이름
+ZERO_ENTRY_RE = re.compile(r"챕터 ?2를 완료")          # 제로 캐릭터의 이벤트 참여 조건. 직업 변경이 아니다
 NUMBER_RE = re.compile(r"\d[\d,]*(?:\.\d+)?\s*(?:%|초|회|번|개|명|마리|레벨|칸|배)")
 
 
@@ -28,13 +30,25 @@ def load() -> dict[str, dict]:
     return docs
 
 
+def label(notice_id: str) -> str:
+    """번호 대신 보여 줄 공지 이름. 812 → '9/17 스킬 조정'"""
+    doc = load()[notice_id]
+    topic = re.search(r" \((.+)\)$", doc["title"])
+    name = topic[1] if topic else doc["title"].removeprefix("클라이언트 ").removesuffix(" 안내")
+    return f"{int(doc['date'][5:7])}/{int(doc['date'][8:])} {name}"
+
+
 def _name_re(name: str) -> str:
     # 앞에 한글이 붙으면 다른 낱말이다. '아크'는 '아크메이지'와 구분한다
-    return rf"(?<![가-힣]){re.escape(name)}" + ("(?!메이지)" if name == "아크" else "")
+    return rf"(?<![가-힣]){NOT_BEFORE.get(name, '')}{re.escape(name)}" + ("(?!메이지)" if name == "아크" else "")
+
+
+def _mentions(name: str, line: str) -> bool:
+    return bool(re.search(_name_re(name), line)) and not (name == "제로" and ZERO_ENTRY_RE.search(line))
 
 
 def _typed_re(name: str) -> str:
-    return rf"(?<![가-힣]){re.escape(name)}{NOT_AFTER.get(name, '')}"
+    return rf"(?<![가-힣]){NOT_BEFORE.get(name, '')}{re.escape(name)}{NOT_AFTER.get(name, '')}"
 
 
 def fold(text: str) -> str:
@@ -60,10 +74,10 @@ def _section_end(lines: list[str], i: int) -> int:
 
 def job_lines(notice_id: str, job: str) -> list[int]:
     """그 직업에 해당하는 줄 번호(1부터). 직업 이름이 제목에 있으면 구역 전체를 센다."""
-    lines, pattern, found = load()[notice_id]["lines"], re.compile(_name_re(job)), set()
+    lines, found = load()[notice_id]["lines"], set()
     start = next((i for i, line in enumerate(lines) if line.startswith("# ")), 0)  # 앞쪽 목차는 뺀다
     for i in range(start, len(lines)):
-        if pattern.search(lines[i]):
+        if _mentions(job, lines[i]):
             end = _section_end(lines, i)
             # 내용 없는 제목 줄은 '빠진 항목'으로 세지 않는다
             is_bare_title = end > i + 1 and not lines[i].rstrip().endswith(".")
@@ -85,11 +99,11 @@ def read_patch(notice_id: str, keyword: str = "", start: int = 0, end: int = 0) 
         start = max(start, 1)
         end = min(end or start + MAX_READ_LINES - 1, start + MAX_READ_LINES - 1, len(lines))
         return "\n".join(f"{k}: {lines[k - 1]}" for k in range(start, end + 1)) or "빈 범위입니다"
-    pattern, out, heads = re.compile(_name_re(keyword)), [], {"# ": "", "■": "", "- ": ""}
+    out, heads = [], {"# ": "", "■": "", "- ": ""}
     order = list(heads)
     for i, line in enumerate(lines):
         level = next((h for h in order if line.startswith(h)), None)
-        if pattern.search(line):
+        if _mentions(keyword, line):
             parents = " > ".join(v[:60] for h, v in heads.items()
                                  if v and (level is None or order.index(h) < order.index(level)))
             stop = _section_end(lines, i)
