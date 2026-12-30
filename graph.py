@@ -1,5 +1,6 @@
 """메이플 패치 영향 분석 팀: 기획 → 공지별 담당 동시 실행 → 점검 → 종합 (LangGraph)."""
 import operator
+import os
 import re
 import sys
 import time
@@ -21,7 +22,7 @@ import tally
 
 load_dotenv()
 LEAD_MODEL = "gpt-5.6-terra"    # 기획, 종합: 판단이 필요하다
-WORKER_MODEL = "gpt-5.6-luna"   # 공지 읽기: 여러 명이 동시에 돈다
+WORKER_MODEL = os.getenv("WORKER_MODEL", "gpt-5.6-luna")   # 공지 읽기: 여러 명이 동시에 돈다. 비교할 때는 terra로 맞춘다
 READ_BUDGET = 8        # 담당 한 명의 읽기 도구 호출 상한
 MAX_ROUNDS = 2         # 다시 맡기기는 한 번까지
 MIN_COVERAGE = 0.9     # 직업 관련 줄을 이보다 적게 다루면 다시 맡긴다

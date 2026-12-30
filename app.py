@@ -8,15 +8,17 @@ import streamlit as st
 import patches
 from graph import MAX_QUESTION_CHARS, run_team
 
-RUNS = Path(__file__).parent / "output" / "runs"
+OUTPUT = Path(__file__).parent / "output"
+EXAMPLES = {"runs_luna_worker": "담당 luna", "runs": "담당 terra"}   # 첫 번째가 데모의 기본 설정
 st.set_page_config(page_title="메이플 패치 분석 팀", page_icon="🍁", layout="wide")
 st.title("🍁 내 직업, 패치에서 어떻게 됐어?")
 st.caption("직업 이름이나 줄임말, 스킬 이름으로 물어보세요. “12월에 가장 많이 상향된 직업은?”처럼 전체 비교도 됩니다. 2026-08-20 ~ 12-17 업데이트 공지 9건을 담당들이 나눠 읽습니다.")
 
 
 def saved_runs() -> dict[str, dict]:
-    rows = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(RUNS.glob("*_team_1.json"))]
-    return {r["out"]["question"]: r["out"] for r in rows}
+    outs = [(label, json.loads(p.read_text(encoding="utf-8"))["out"])
+            for folder, label in EXAMPLES.items() for p in sorted((OUTPUT / folder).glob("*_team_1.json"))]
+    return {f"{out['question']} ({label})": out for label, out in outs}
 
 
 def bars(out: dict) -> pd.DataFrame:

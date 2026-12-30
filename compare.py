@@ -9,7 +9,7 @@ from pathlib import Path
 from statistics import mean
 
 from baseline import run_single
-from graph import check_finding, coverage, required_lines, run_team
+from graph import LEAD_MODEL, READ_BUDGET, WORKER_MODEL, check_finding, coverage, required_lines, run_team
 
 ROOT = Path(__file__).parent
 RUNS = ROOT / "output" / "runs"
@@ -31,9 +31,13 @@ def measure(case: dict, out: dict) -> dict:
 
 def run(case_id: str, system: str, n: str) -> None:
     case = INPUTS[case_id]
-    out = (run_team if system == "team" else run_single)(case["question"])
+    if WORKER_MODEL != LEAD_MODEL:
+        sys.exit(f"같은 모델로 비교하려면 WORKER_MODEL={LEAD_MODEL} 로 실행하세요")
+    # 단일의 상한 = 팀의 첫 바퀴 상한(공지당 8회)
+    out = run_team(case["question"]) if system == "team" else run_single(case["question"], READ_BUDGET * len(case["notices"]))
     RUNS.mkdir(parents=True, exist_ok=True)
-    row = {"case": case_id, "system": system, "n": n, "metrics": measure(case, out), "out": out}
+    row = {"case": case_id, "system": system, "n": n, "worker_model": WORKER_MODEL,
+           "metrics": measure(case, out), "out": out}
     (RUNS / f"{case_id}_{system}_{n}.json").write_text(json.dumps(row, ensure_ascii=False, indent=1), encoding="utf-8")
     print(case_id, system, n, row["metrics"], out.get("error", ""))
 

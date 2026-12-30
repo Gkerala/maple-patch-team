@@ -20,12 +20,13 @@ class SingleOut(Report):
     findings: list[SingleFinding]
 
 
-def run_single(question: str) -> dict:
+def run_single(question: str, budget: int | None = None) -> dict:
     jobs = patches.resolve_jobs(question)
     docs = patches.load()
     counts = {n: len(required_lines(n, jobs)) for n in docs}
     index = "\n".join(f"- {n} | {d['date']} | {d['title']} | 관련 줄 {counts[n]}" for n, d in docs.items())
-    budget = READ_BUDGET * sum(c > 0 for c in counts.values())   # 팀이 쓸 수 있는 첫 바퀴 상한과 같다
+    # 비교할 때는 compare.py가 팀과 같은 상한을 넘긴다. 혼자 실행하면 직업이 나오는 공지 수로 정한다
+    budget = budget or READ_BUDGET * sum(c > 0 for c in counts.values())
     r = run_agent(LEAD_MODEL, PROMPT, f"질문: {question}\n직업: {', '.join(jobs)}\n\n공지 목록\n{index}",
                   list(docs), SingleOut, budget)
     out = r.pop("out")

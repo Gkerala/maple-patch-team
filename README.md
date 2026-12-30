@@ -8,7 +8,7 @@ pip install -r requirements.txt
 cp .env.example .env        # OPENAI_API_KEY 입력 (NEXON_API_KEY는 공지를 새로 받을 때만 필요)
 streamlit run app.py        # 데모 화면 (저장된 예시는 모델을 부르지 않는다)
 python graph.py "레테 어떻게 됐어?"
-python compare.py run q2 team 1   # 비교 한 번 실행
+WORKER_MODEL=gpt-5.6-terra python compare.py run q2 team 1   # 비교 한 번 실행 (Git Bash. 단일과 모델을 맞춘다)
 python compare.py table           # output/compare.md 만들기
 pytest -q
 ```
