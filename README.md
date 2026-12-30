@@ -5,7 +5,7 @@
 ## 실행
 ```bash
 pip install -r requirements.txt
-cp .env.example .env        # OPENAI_API_KEY 입력 (NEXON_API_KEY는 공지를 새로 받을 때만 필요)
+cp .env.example .env        # OPENAI_API_KEY 입력 (NEXON_API_KEY는 공지나 아이콘 주소를 새로 받을 때만 필요)
 streamlit run app.py        # 데모 화면 (저장된 예시는 모델을 부르지 않는다)
 python graph.py "레테 어떻게 됐어?"
 WORKER_MODEL=gpt-5.6-terra python compare.py run q2 team 1   # 비교 한 번 실행 (Git Bash. 단일과 모델을 맞춘다)
@@ -19,7 +19,9 @@ pytest -q
 | `tally.py` | 모델 없이 답하는 부분: 질문 구분, 스킬 검색, 수치 변경 집계 |
 | `baseline.py` | 비교용 단일 에이전트 |
 | `compare.py` | 두 방식 측정 |
-| `app.py` | 데모 화면 |
+| `app.py` | 데모 화면: 한눈에 보기, 글 보고서, 에이전트가 일한 과정 |
+| `view.py` | 한눈에 보기의 날짜별 표, 스킬 아이콘과 카드, 누르면 이동하는 링크, 순위 막대 |
+| `fetch_icons.py` | 넥슨 Open API에서 직업별 스킬 아이콘 주소를 받아 `data/icons.json`에 저장 |
 | `patches.py`, `fetch_patches.py` | 공지 읽기 도구, 공지 받기 |
 | `data/` | 공지 텍스트, 직업 별명, 비교 질문 |
 | `output/` | 비교 실행 기록, 비교표, 데모 화면 |

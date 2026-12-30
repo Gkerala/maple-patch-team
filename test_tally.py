@@ -57,3 +57,8 @@ def test_answers_without_calling_model(monkeypatch):
     assert "**조정**" in ask("듀블 블래이드 토네이도 9월에 어떻게 됐어?")
     assert "답할 수 없습니다" in ask("듀블 지금 보스 딜 몇 등이야?")
     assert "공지가 없습니다" in ask("7월에 가장 상향된 직업은?")
+
+
+def test_ranked_follows_the_question():
+    net = [[r["상향"] - r["하향"] for r in tally.ranked(q)] for q in ("9월에 가장 많이 상향된 직업은?", "9월에 가장 많이 하향된 직업은?")]
+    assert net[0] == sorted(net[0], reverse=True) and net[1] == sorted(net[1]) and net[0][0] != net[1][0]

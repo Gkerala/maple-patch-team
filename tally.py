@@ -97,6 +97,17 @@ def verdict(ratio: float, conditions: list) -> str:
     return {1: "상향", -1: "하향", 0: "조정"}[way]
 
 
+def line_ratios(notice_id: str, start: int, end: int) -> dict[int, dict]:
+    """줄 번호마다 총 데미지 변화. 횟수가 함께 바뀌면 곱한 값이고, joined에 함께 센 줄을 적는다."""
+    out = {}
+    for b in skills():
+        if b["notice_id"] == notice_id and start <= b["start"] <= end:
+            hits, _, conditions, _ = _parse(b)
+            for h in hits:
+                out[h["lines"][0]] = {"ratio": h["ratio"], "verdict": verdict(h["ratio"], conditions), "joined": h["lines"][1:]}
+    return out
+
+
 def tally(notice_ids: list[str], jobs: list[str] | None = None) -> list[dict]:
     """직업마다 공격별 판정 수. 같은 공격이 여러 공지에서 바뀌면 변화율을 이어서 곱한다."""
     hits, conditions, final, hidden = defaultdict(list), defaultdict(list), defaultdict(list), defaultdict(int)
@@ -162,12 +173,17 @@ FOOTNOTE = """> **실제 딜 순위가 아닙니다.** 공지에 적힌 수치 �
 - 새로 생긴 스킬과 "모험가 공통" 같은 직업군 공통 변경은 세지 않았습니다."""
 
 
+def ranked(question: str, jobs: list[str] | None = None) -> list[dict]:
+    """질문 기간의 집계. 하향을 물으면 하향이 많은 순서로 뒤집는다."""
+    sign = 1 if DOWN_RE.search(question) else -1
+    return sorted(tally(period(question), jobs), key=lambda r: ((r["상향"] - r["하향"]) * sign, r["job"]))
+
+
 def tally_report(question: str, jobs: list[str] | None = None) -> str:
     ids = period(question)
     if not ids:
         return NO_DATA.format(_dates(list(patches.load())))
-    down = bool(DOWN_RE.search(question))
-    rows = sorted(tally(ids, jobs), key=lambda r: ((r["상향"] - r["하향"]) * (1 if down else -1), r["job"]))
+    down, rows = bool(DOWN_RE.search(question)), ranked(question, jobs)
     if not rows:
         return f"{_dates(ids)} 공지에는 보스 딜과 관련된 수치 변경이 없습니다."
     table = ["| 직업 | 상향 | 하향 | 조정 | 보류 | 수치 미공개 | 가장 크게 오른 공격 | 가장 크게 내린 공격 | 최종 데미지 증가량 |",
