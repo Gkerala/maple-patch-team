@@ -1,17 +1,23 @@
 """데모 화면: 질문 → 보고서, 옆에 누가 무엇을 맡아 언제 일했는지. 실행: streamlit run app.py"""
 import json
+import os
+import threading
+from datetime import date
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
-import patches
-import tally
-import view
-from graph import MAX_QUESTION_CHARS, run_team
+st.set_page_config(page_title="메이플 패치 분석 팀", page_icon="🍁", layout="wide")
+st.secrets.load_if_toml_exists()      # 인터넷 배포 설정에 넣은 키를 환경변수로 올린다
+
+import patches  # noqa: E402  (키를 올린 뒤에 부른다)
+import tally  # noqa: E402
+import view  # noqa: E402
+from graph import MAX_QUESTION_CHARS, run_team  # noqa: E402
 
 OUTPUT = Path(__file__).parent / "output"
-st.set_page_config(page_title="메이플 패치 분석 팀", page_icon="🍁", layout="wide")
+PER_VISIT, PER_DAY, KEEP = 5, 30, 200      # 접속마다, 모두 합쳐 하루에 받는 새 질문 수와 저장할 답의 수
 st.html("""<style>
 .react-aria-SelectionIndicator{background:#f7f8f8!important}
 .stMainBlockContainer{max-width:1080px;padding-top:4.5rem}
@@ -27,6 +33,34 @@ st.caption("직업 이름이나 줄임말, 스킬 이름으로 물어보세요. 
 def saved_runs() -> dict[str, dict]:
     outs = [json.loads(p.read_text(encoding="utf-8")) for p in sorted((OUTPUT / "examples").glob("*.json"))]
     return {out["question"]: out for out in outs}
+
+
+@st.cache_resource
+def shared() -> dict:
+    # ponytail: 앱이 다시 켜지면 0부터 센다. 최종 방어선은 OpenAI 프로젝트의 지출 한도다
+    return {"day": None, "count": 0, "answers": {}, "code": None, "lock": threading.Lock()}
+
+
+def limited_run(question: str) -> dict | None:
+    """모델을 부르는 새 질문만 센다. 한도를 넘으면 모델을 부르지 않고 None을 돌려준다."""
+    if tally.answer(question, patches.resolve_jobs(question)):
+        return run_team(question)
+    total, mine = shared(), st.session_state.get("used", 0)
+    with total["lock"]:      # 여러 명이 동시에 물어도 하루 한도를 넘지 않는다
+        if total["code"] is not run_team:      # 새 코드를 올리면 예전 답은 버린다
+            total.update(code=run_team, answers={})
+        if question in total["answers"]:
+            return total["answers"][question]
+        if total["day"] != date.today():
+            total.update(day=date.today(), count=0)
+        if mine >= PER_VISIT or total["count"] >= PER_DAY:
+            return None
+        total["count"] += 1
+    st.session_state["used"] = mine + 1
+    out = run_team(question)
+    if not any(x["error"] for x in out.get("results", [])) and len(total["answers"]) < KEEP:
+        total["answers"][question] = out
+    return out
 
 
 def bars(out: dict) -> pd.DataFrame:
@@ -118,12 +152,23 @@ with st.form("ask"):
     question = st.text_input("질문", placeholder="예: 캐슈 9월 업데이트 이후 어떻게 됐어?", max_chars=MAX_QUESTION_CHARS)
     asked = st.form_submit_button("물어보기", type="primary")
 picked = st.selectbox("저장된 예시 보기 (모델을 부르지 않음)", list(examples), index=None, placeholder="예시 고르기")
+st.caption(f"담당들이 읽어야 하는 새 질문은 접속마다 {PER_VISIT}번, 모두 합쳐 하루 {PER_DAY}번까지 받습니다. "
+           "질문은 OpenAI로 전송되니 개인 정보는 넣지 마세요.")
 
 if asked and question.strip():
+    question = question.strip()
     names = patches.resolve_jobs(question)
+    if not os.environ.get("OPENAI_API_KEY") and not tally.answer(question, names):
+        st.error("API 키가 없어 이 질문은 처리할 수 없습니다. 저장된 예시와 스킬·전체 비교 질문은 볼 수 있습니다.")
+        st.stop()
     with st.spinner(f"{', '.join(names) or '직업'} 관련 공지를 나눠 읽는 중입니다. 30초~2분쯤 걸립니다."):
         try:
-            st.session_state["out"] = run_team(question)
+            out = limited_run(question)
+            if out is None:
+                st.session_state.pop("out", None)
+                st.error("사용 한도에 도달했습니다. 저장된 예시와 스킬·전체 비교 질문은 계속 볼 수 있습니다.")
+            else:
+                st.session_state["out"] = out
         except Exception as exc:  # 화면에는 원인 종류만, 자세한 내용은 터미널에
             print(repr(exc))
             st.session_state.pop("out", None)
