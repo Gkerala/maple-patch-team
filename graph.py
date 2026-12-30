@@ -27,6 +27,7 @@ READ_BUDGET = 8        # 담당 한 명의 읽기 도구 호출 상한
 MAX_ROUNDS = 2         # 다시 맡기기는 한 번까지
 MIN_COVERAGE = 0.9     # 직업 관련 줄을 이보다 적게 다루면 다시 맡긴다
 MAX_QUESTION_CHARS = 500
+WIDE_RE = re.compile(r"올해|작년|역대|지금까지|20\d\d년")   # 가진 공지보다 넓은 기간을 묻는 말
 MAX_SPAN = 40          # 근거 범위가 이보다 넓으면 어디를 읽었는지 알 수 없어 돌려보낸다
 
 
@@ -88,11 +89,13 @@ WORKER_PROMPT = f"""너는 메이플스토리 패치 분석 팀의 담당이다.
 PLAN_PROMPT = """너는 메이플스토리 패치 분석 팀의 코디네이터다. 공지 하나에 담당 한 명을 붙인다.
 - 질문의 기간에 맞는 공지만 고른다. 기간을 말하지 않았으면 관련 줄이 있는 공지를 모두 고른다.
 - 'N월 업데이트 이후'는 그 업데이트를 포함해 그 뒤의 공지를 뜻한다.
-- 담당은 brief와 맡은 공지만 본다. 질문에서 중요한 관점을 brief에 적는다."""
+- 담당은 brief와 맡은 공지만 본다. 질문에서 중요한 관점을 brief에 적는다.
+- brief는 그 직업의 모든 변경을 찾게 한다. '상향만', '하향만'처럼 범위를 좁히지 않는다. 고르는 일은 종합이 한다."""
 WRITE_PROMPT = """너는 메이플스토리 패치 분석 팀의 코디네이터다. 확인된 변경 목록만으로 질문에 답한다.
 - 문장마다 근거 번호를 [3]처럼 붙인다. 목록에 없는 사실과 수치는 쓰지 않는다. 수치는 그대로 옮긴다.
 - 같은 스킬이 여러 날짜에 나오면 이어서 설명한다. 직업이 둘 이상이면 직업별로 나눠 견준다.
-- "수치 변경 집계"를 받으면 headline 첫 문장에서 집계로 질문에 답하고, 집계와 반대로 말하지 않는다. 수치 없는 기능 추가와 조작 개선은 따로 나눠 말한다.
+- "수치 변경 집계"를 받으면 headline 첫 문장에서 집계로 질문에 답하고, 집계와 반대로 말하지 않는다. 수치 없는 기능 추가와 조작 개선은 따로 나눠 말한다. 집계 개수는 headline에만 쓰고 [집계] 같은 표시는 붙이지 않는다.
+- "자료 범위"를 받으면 headline에서 그 기간의 공지 안에서 본 답이라고 밝힌다.
 - 데미지 수치만으로 직업 전체의 강약을 단정하지 않는다. "끝까지 확인하지 못한 공지"를 받았을 때만 headline에서 밝히고, 받지 않았으면 확인 여부를 말하지 않는다.
 - 게임 용어를 아는 유저에게 말하듯 쉽고 짧게 쓴다."""
 
@@ -196,10 +199,12 @@ def dispatch(state: TeamState):
 
 def worker(task: dict) -> dict:
     n = task["notice_id"]
-    prompt = (f"공지: {n} ({patches.load()[n]['date']})\n직업: {', '.join(task['jobs'])}\n지시: {task['brief']}\n"
+    # 다시 맡길 때는 처음 지시를 빼고 점검이 찾은 문제만 준다. 지시가 좁으면 같은 줄을 또 빠뜨린다
+    brief = "" if task["redo"] else f"지시: {task['brief']}\n"
+    prompt = (f"공지: {n} ({patches.load()[n]['date']})\n직업: {', '.join(task['jobs'])}\n{brief}"
               f"다른 담당의 공지(읽지 않는다): {', '.join(task['others']) or '없음'}")
     if task["redo"]:
-        prompt += f"\n\n다시 맡은 일이다. 아래만 처리한다.\n{task['redo']}"
+        prompt += f"\n\n다시 맡은 일이다. 아래에 적힌 줄을 읽고 모두 findings에 적는다.\n{task['redo']}"
     r = run_agent(WORKER_MODEL, WORKER_PROMPT, prompt, [n], WorkerOut, READ_BUDGET)
     out = r.pop("out")
     return {"results": [{"notice_id": n, "round": task["round"], "brief": task["redo"] or task["brief"], **r,
@@ -239,7 +244,14 @@ def after_review(state: TeamState):
     return dispatch(state) if state["todo"] else "synthesize"
 
 
-def render(report: Report, findings: list[dict], unread: list[str], compared: str = "") -> str:
+def scope_line(question: str) -> str:
+    """'올해'처럼 가진 공지보다 넓은 기간을 물으면 어디까지 봤는지 알린다."""
+    dates = sorted(d["date"] for d in patches.load().values())
+    return (f"자료 범위: {dates[0]} ~ {dates[-1]} 공지 {len(dates)}건 안에서 본 답입니다. 그 밖의 기간은 알 수 없습니다."
+            if WIDE_RE.search(question) else "")
+
+
+def render(report: Report, findings: list[dict], unread: list[str], compared: str = "", scope: str = "") -> str:
     """보고서를 만들고, 인용한 근거에 없는 수치에는 표시를 남긴다."""
     def checked(text: str) -> str:
         cited = [int(n) for n in re.findall(r"\[(\d+)\]", text)]
@@ -251,8 +263,7 @@ def render(report: Report, findings: list[dict], unread: list[str], compared: st
     # 결론에 [819]처럼 공지 번호를 근거 번호 모양으로 쓰면 괄호를 벗긴다
     headline = re.sub(r"\[(\d+)\]", lambda m: m[0] if 1 <= int(m[1]) <= len(findings) else m[1], report.headline)
     parts = [f"**{headline}**"]
-    if compared:
-        parts.append(f"> {compared}")
+    parts += [f"> {line}" for line in (scope, compared) if line]
     if unread:
         parts.append(f"> 끝까지 확인하지 못한 공지: {', '.join(map(patches.label, unread))}")
     for title, items in (("시간순 흐름", report.timeline), ("좋아진 점", report.better),
@@ -268,12 +279,12 @@ def render(report: Report, findings: list[dict], unread: list[str], compared: st
 
 
 def write_report(question: str, findings: list[dict], unread: list[str], compared: str = "") -> tuple[str, dict]:
-    docs = patches.load()
+    docs, scope = patches.load(), scope_line(question)
     listing = "\n".join(f"[{i}] {docs[f['notice_id']]['date']} | {f['job']} | {f['skill']} | {f['kind']} | {f['change']}"
                         for i, f in enumerate(findings, 1))
-    notes = ([f"끝까지 확인하지 못한 공지: {', '.join(map(patches.label, unread))}"] if unread else []) + ([compared] if compared else [])
+    notes = ([f"끝까지 확인하지 못한 공지: {', '.join(map(patches.label, unread))}"] if unread else []) + [x for x in (scope, compared) if x]
     r, usage = ask_lead(Report, WRITE_PROMPT, "\n".join([f"질문: {question}", *notes, f"\n변경 목록\n{listing}"]))
-    return render(r, findings, unread, compared), usage
+    return render(r, findings, unread, compared, scope), usage
 
 
 def quote_source(f: dict) -> dict:

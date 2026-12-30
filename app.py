@@ -11,7 +11,6 @@ import view
 from graph import MAX_QUESTION_CHARS, run_team
 
 OUTPUT = Path(__file__).parent / "output"
-EXAMPLES = {"runs_luna_worker": "담당 luna", "runs": "담당 terra"}   # 첫 번째가 데모의 기본 설정
 st.set_page_config(page_title="메이플 패치 분석 팀", page_icon="🍁", layout="wide")
 st.html("""<style>
 .react-aria-SelectionIndicator{background:#f7f8f8!important}
@@ -26,9 +25,8 @@ st.caption("직업 이름이나 줄임말, 스킬 이름으로 물어보세요. 
 
 
 def saved_runs() -> dict[str, dict]:
-    outs = [(label, json.loads(p.read_text(encoding="utf-8"))["out"])
-            for folder, label in EXAMPLES.items() for p in sorted((OUTPUT / folder).glob("*_team_1.json"))]
-    return {f"{out['question']} ({label})": out for label, out in outs}
+    outs = [json.loads(p.read_text(encoding="utf-8")) for p in sorted((OUTPUT / "examples").glob("*.json"))]
+    return {out["question"]: out for out in outs}
 
 
 def bars(out: dict) -> pd.DataFrame:

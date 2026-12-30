@@ -24,7 +24,7 @@ pytest -q
 | `fetch_icons.py` | 넥슨 Open API에서 직업별 스킬 아이콘 주소를 받아 `data/icons.json`에 저장 |
 | `patches.py`, `fetch_patches.py` | 공지 읽기 도구, 공지 받기 |
 | `data/` | 공지 텍스트, 직업 별명, 비교 질문 |
-| `output/` | 비교 실행 기록, 비교표, 데모 화면 |
+| `output/` | 비교 실행 기록, 비교표, 데모 화면, 저장된 예시(`examples/`) |
 | `test_*.py` | 테스트 |
 
 공지 원문의 저작권은 넥슨에 있다. 비공식 학습용 프로젝트다.

@@ -66,3 +66,17 @@ def test_twice_wrong_number_is_replaced_by_notice_text(monkeypatch):
     out = graph.synthesize({"question": "q", "jobs": ["레테"], "plan": [], "results": [{"findings": [bad, finding(start=5, end=99999)]}]})
     assert len(out["findings"]) == 1 and "900%에서 990%" in out["findings"][0]["change"]
     assert "[1], 공지 819는" in out["report"] and "⚠️" not in out["report"]
+
+
+def test_scope_line_only_for_wider_periods():
+    assert "2026-08-20 ~ 2026-12-17" in graph.scope_line("메르세데스 너프를 가장 많이 먹은게 올해 중 언제야?")
+    assert graph.scope_line("캐슈 9월 업데이트 이후 어떻게 됐어?") == ""
+
+
+def test_redo_drops_the_first_brief(monkeypatch):
+    seen = []
+    monkeypatch.setattr(graph, "run_agent", lambda model, system, prompt, *rest: seen.append(prompt) or {"out": None, "error": ""})
+    task = {"notice_id": "815", "jobs": ["캐논슈터"], "others": [], "brief": "상향만 찾는다", "round": 2}
+    graph.worker({**task, "redo": "빠진 줄 1개: [912]"})
+    graph.worker({**task, "redo": ""})
+    assert "상향만" not in seen[0] and "912" in seen[0] and "상향만" in seen[1]
