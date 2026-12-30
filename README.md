@@ -2,6 +2,8 @@
 
 직업 이름이나 줄임말로 물으면 업데이트 공지 9건 가운데 질문에 맞는 공지를 담당들이 나눠 읽고, 근거 줄 번호가 달린 답을 쓴다. 스킬 검색과 전체 비교는 모델 없이 코드가 답한다. 설계, 흐름도(3장), 비교 결과는 [REPORT.md](REPORT.md)에 있다.
 
+**데모:** https://maple-patch-team.streamlit.app (설치와 로그인 없이 접속. 새 질문은 접속마다 5번, 모두 합쳐 하루 30번까지)
+
 ## 실행
 ```bash
 pip install -r requirements.txt
